@@ -753,5 +753,10 @@
         "location": "Symfony\\Component\\Yaml\\Exception\\ParseException",
         "message": "Symfony\\Component\\Yaml\\Exception\\ParseException::__construct(): Implicitly marking parameter $previous as nullable is deprecated, the explicit nullable type must be used instead",
         "count": 1
+    },
+    {
+        "location": "Bizkit\\VersioningBundle\\Tests\\DependencyInjection\\BizkitVersioningExtensionTest::testServiceCanBeInstantiated",
+        "message": "Function spl_object_hash() is deprecated since 8.6, consider using spl_object_id() instead",
+        "count": 8
     }
 ]
