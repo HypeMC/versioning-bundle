@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Bizkit\VersioningBundle\Tests\DependencyInjection\Fixtures;
+namespace Bizkit\VersioningBundle\Tests\Fixtures;
 
 use Bizkit\VersioningBundle\Strategy\StrategyInterface;
 use Bizkit\VersioningBundle\Version;

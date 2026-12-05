@@ -2,41 +2,155 @@
 
 declare(strict_types=1);
 
-namespace Bizkit\VersioningBundle\Tests\DependencyInjection;
+namespace Bizkit\VersioningBundle\Tests;
 
+use Bizkit\VersioningBundle\BizkitVersioningBundle;
 use Bizkit\VersioningBundle\Command\IncrementCommand;
-use Bizkit\VersioningBundle\DependencyInjection\BizkitVersioningExtension;
 use Bizkit\VersioningBundle\Reader\ReaderInterface;
 use Bizkit\VersioningBundle\Reader\YamlFileReader;
 use Bizkit\VersioningBundle\Strategy\IncrementingStrategy;
 use Bizkit\VersioningBundle\Strategy\SemVerStrategy;
 use Bizkit\VersioningBundle\Strategy\StrategyInterface;
-use Bizkit\VersioningBundle\Tests\DependencyInjection\Fixtures\CustomStrategy;
-use Bizkit\VersioningBundle\Tests\DependencyInjection\Fixtures\CustomVCSHandler;
-use Bizkit\VersioningBundle\Tests\TestCase;
+use Bizkit\VersioningBundle\Tests\Fixtures\CustomStrategy;
+use Bizkit\VersioningBundle\Tests\Fixtures\CustomVCSHandler;
 use Bizkit\VersioningBundle\VCS\GitHandler;
+use Bizkit\VersioningBundle\VCS\TaggingMode;
 use Bizkit\VersioningBundle\VCS\VCSHandlerInterface;
 use Bizkit\VersioningBundle\Writer\WriterInterface;
 use Bizkit\VersioningBundle\Writer\YamlFileWriter;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
+use Symfony\Component\Config\Definition\Processor;
 use Symfony\Component\Config\Exception\LoaderLoadException;
+use Symfony\Component\Config\FileLocator;
+use Symfony\Component\DependencyInjection\Compiler\PassConfig;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Exception\InvalidArgumentException;
+use Symfony\Component\DependencyInjection\Extension\ConfigurationExtensionInterface;
+use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
+use Symfony\Component\DependencyInjection\Loader\PhpFileLoader;
+use Symfony\Component\HttpKernel\Kernel;
 
-#[CoversClass(BizkitVersioningExtension::class)]
-final class BizkitVersioningExtensionTest extends TestCase
+#[CoversClass(BizkitVersioningBundle::class)]
+final class BizkitVersioningBundleTest extends TestCase
 {
+    public function testDefaultConfig(): void
+    {
+        $config = $this->processConfiguration(['bizkit_versioning' => []]);
+
+        self::assertSame([
+            'parameter_prefix' => 'application',
+            'strategy' => 'incrementing',
+            'filename' => 'version',
+            'filepath' => '%kernel.project_dir%/config',
+            'format' => 'yaml',
+            'vcs' => [
+                'handler' => 'git',
+                'commit_message' => 'Update application version to %s',
+                'tagging_mode' => TaggingMode::Ask,
+                'tag_message' => 'Update application version to %s',
+                'name' => null,
+                'email' => null,
+                'path_to_executable' => null,
+            ],
+        ], $config);
+    }
+
+    public function testConfigWhenVCSIsTrue(): void
+    {
+        $config = $this->processConfiguration(['bizkit_versioning' => [
+            'vcs' => true,
+        ]]);
+
+        self::assertArrayHasKey('vcs', $config);
+        self::assertSame([
+            'handler' => 'git',
+            'commit_message' => 'Update application version to %s',
+            'tagging_mode' => TaggingMode::Ask,
+            'tag_message' => 'Update application version to %s',
+            'name' => null,
+            'email' => null,
+            'path_to_executable' => null,
+        ], $config['vcs']);
+    }
+
+    public function testConfigWhenVCSIsFalse(): void
+    {
+        $config = $this->processConfiguration(['bizkit_versioning' => [
+            'vcs' => false,
+        ]]);
+
+        self::assertArrayHasKey('vcs', $config);
+        self::assertSame([
+            'handler' => null,
+            'commit_message' => 'Update application version to %s',
+            'tagging_mode' => TaggingMode::Ask,
+            'tag_message' => 'Update application version to %s',
+            'name' => null,
+            'email' => null,
+            'path_to_executable' => null,
+        ], $config['vcs']);
+    }
+
+    #[DataProvider('provideVCSTaggingModeAsStringCases')]
+    public function testConfigWhenVCSTaggingModeIsString(string $taggingMode, TaggingMode $expectedTaggingMode): void
+    {
+        $config = $this->processConfiguration(['bizkit_versioning' => [
+            'vcs' => [
+                'tagging_mode' => $taggingMode,
+            ],
+        ]]);
+
+        self::assertArrayHasKey('vcs', $config);
+        self::assertSame([
+            'tagging_mode' => $expectedTaggingMode,
+            'handler' => 'git',
+            'commit_message' => 'Update application version to %s',
+            'tag_message' => 'Update application version to %s',
+            'name' => null,
+            'email' => null,
+            'path_to_executable' => null,
+        ], $config['vcs']);
+    }
+
+    public static function provideVCSTaggingModeAsStringCases(): iterable
+    {
+        yield ['always', TaggingMode::Always];
+        yield ['ask', TaggingMode::Ask];
+        yield ['never', TaggingMode::Never];
+    }
+
+    public function testConfigWhenVCSTaggingModeIsInvalidString(): void
+    {
+        $this->expectException(InvalidConfigurationException::class);
+        $this->expectExceptionMessage('Invalid tagging mode provided: expected one of "always", "ask", "never", got "invalid_mode".');
+
+        $this->processConfiguration(['bizkit_versioning' => [
+            'vcs' => [
+                'tagging_mode' => 'invalid_mode',
+            ],
+        ]]);
+    }
+
+    private function processConfiguration(array $configs): array
+    {
+        $extension = (new BizkitVersioningBundle())->getContainerExtension();
+        self::assertInstanceOf(ConfigurationExtensionInterface::class, $extension);
+
+        $configuration = $extension->getConfiguration([], new ContainerBuilder());
+
+        return (new Processor())->processConfiguration($configuration, $configs);
+    }
+
     public function testDefaultServicesAreRegistered(): void
     {
         $config = [
             'filepath' => __DIR__,
         ];
 
-        $container = new ContainerBuilder();
-
-        $extension = new BizkitVersioningExtension();
-        $extension->load([$config], $container);
+        $container = self::getContainer();
+        $container->getExtension('bizkit_versioning')->load([$config], $container);
 
         self::assertTrue($container->has(YamlFileReader::class));
         self::assertTrue($container->getDefinition(YamlFileReader::class)->hasTag('bizkit_versioning.reader'));
@@ -63,11 +177,9 @@ final class BizkitVersioningExtensionTest extends TestCase
             'filepath' => '%placeholder.dir%',
         ];
 
-        $container = new ContainerBuilder();
+        $container = self::getContainer();
         $container->setParameter('placeholder.dir', __DIR__);
-
-        $extension = new BizkitVersioningExtension();
-        $extension->load([$config], $container);
+        $container->getExtension('bizkit_versioning')->load([$config], $container);
 
         self::assertTrue($container->hasParameter('.bizkit_versioning.file'));
         self::assertSame(__DIR__.'/version.yaml', $container->getParameter('.bizkit_versioning.file'));
@@ -79,10 +191,8 @@ final class BizkitVersioningExtensionTest extends TestCase
             'filepath' => __DIR__.'/Fixtures',
         ];
 
-        $container = new ContainerBuilder();
-
-        $extension = new BizkitVersioningExtension();
-        $extension->load([$config], $container);
+        $container = self::getContainer();
+        $container->getExtension('bizkit_versioning')->load([$config], $container);
 
         $resources = array_map('strval', $container->getResources());
         self::assertContains(__DIR__.'/Fixtures/version.yaml', $resources);
@@ -95,10 +205,8 @@ final class BizkitVersioningExtensionTest extends TestCase
             'filename' => 'foo',
         ];
 
-        $container = new ContainerBuilder();
-
-        $extension = new BizkitVersioningExtension();
-        $extension->load([$config], $container);
+        $container = self::getContainer();
+        $container->getExtension('bizkit_versioning')->load([$config], $container);
 
         $resources = array_map('strval', $container->getResources());
         self::assertThat($resources, self::logicalOr(
@@ -114,10 +222,8 @@ final class BizkitVersioningExtensionTest extends TestCase
             'format' => 'yaml',
         ];
 
-        $container = new ContainerBuilder();
-
-        $extension = new BizkitVersioningExtension();
-        $extension->load([$config], $container);
+        $container = self::getContainer();
+        $container->getExtension('bizkit_versioning')->load([$config], $container);
 
         self::assertTrue($container->hasParameter('app.version'));
         self::assertSame('1.2.3', $container->getParameter('app.version'));
@@ -137,10 +243,8 @@ final class BizkitVersioningExtensionTest extends TestCase
             'format' => 'yaml',
         ];
 
-        $container = new ContainerBuilder();
-
-        $extension = new BizkitVersioningExtension();
-        $extension->load([$config], $container);
+        $container = self::getContainer();
+        $container->getExtension('bizkit_versioning')->load([$config], $container);
 
         self::assertFalse($container->hasParameter('app.version'));
         self::assertFalse($container->hasParameter('app.version_hash'));
@@ -167,13 +271,12 @@ final class BizkitVersioningExtensionTest extends TestCase
 
         $container = new ContainerBuilder();
 
-        $extension = new BizkitVersioningExtension();
-        $refObject = new \ReflectionObject($extension);
-        $refLoadInternal = $refObject->getMethod('loadInternal');
+        $instanceof = [];
+        $configurator = new ContainerConfigurator($container, new PhpFileLoader($container, new FileLocator()), $instanceof, __FILE__, __FILE__);
 
         $this->expectException(LoaderLoadException::class);
 
-        $refLoadInternal->invoke($extension, $mergedConfig, $container);
+        (new BizkitVersioningBundle())->loadExtension($mergedConfig, $configurator, $container);
     }
 
     public function testStrategiesAreAutomaticallyTagged(): void
@@ -182,10 +285,8 @@ final class BizkitVersioningExtensionTest extends TestCase
             'filepath' => __DIR__,
         ];
 
-        $container = new ContainerBuilder();
-
-        $extension = new BizkitVersioningExtension();
-        $extension->load([$config], $container);
+        $container = self::getContainer();
+        $container->getExtension('bizkit_versioning')->load([$config], $container);
 
         $container->register(CustomStrategy::class)
             ->setAutoconfigured(true)
@@ -204,10 +305,8 @@ final class BizkitVersioningExtensionTest extends TestCase
             'filepath' => __DIR__,
         ];
 
-        $container = new ContainerBuilder();
-
-        $extension = new BizkitVersioningExtension();
-        $extension->load([$config], $container);
+        $container = self::getContainer();
+        $container->getExtension('bizkit_versioning')->load([$config], $container);
 
         $container->register(CustomVCSHandler::class)
             ->setAutoconfigured(true)
@@ -226,11 +325,9 @@ final class BizkitVersioningExtensionTest extends TestCase
             'filepath' => __DIR__,
         ];
 
-        $container = new ContainerBuilder();
-
-        $extension = new BizkitVersioningExtension();
-        $extension->load([$config], $container);
-        $extension->process($container);
+        $container = self::getContainer($bundle = new BizkitVersioningBundle());
+        $container->getExtension('bizkit_versioning')->load([$config], $container);
+        $bundle->process($container);
 
         self::assertTrue($container->hasAlias(ReaderInterface::class));
         self::assertSame(YamlFileReader::class, (string) $container->getAlias(ReaderInterface::class));
@@ -242,17 +339,15 @@ final class BizkitVersioningExtensionTest extends TestCase
             'filepath' => __DIR__,
         ];
 
-        $container = new ContainerBuilder();
-
-        $extension = new BizkitVersioningExtension();
-        $extension->load([$config], $container);
+        $container = self::getContainer($bundle = new BizkitVersioningBundle());
+        $container->getExtension('bizkit_versioning')->load([$config], $container);
 
         $container->removeDefinition(YamlFileReader::class);
 
         $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessage('Unknown configuration value "yaml", there is no service with the tag "bizkit_versioning.reader" and attribute "format" with that value registered.');
 
-        $extension->process($container);
+        $bundle->process($container);
     }
 
     public function testWriterAliasIsRegistered(): void
@@ -261,11 +356,9 @@ final class BizkitVersioningExtensionTest extends TestCase
             'filepath' => __DIR__,
         ];
 
-        $container = new ContainerBuilder();
-
-        $extension = new BizkitVersioningExtension();
-        $extension->load([$config], $container);
-        $extension->process($container);
+        $container = self::getContainer($bundle = new BizkitVersioningBundle());
+        $container->getExtension('bizkit_versioning')->load([$config], $container);
+        $bundle->process($container);
 
         self::assertTrue($container->hasAlias(WriterInterface::class));
         self::assertSame(YamlFileWriter::class, (string) $container->getAlias(WriterInterface::class));
@@ -277,17 +370,15 @@ final class BizkitVersioningExtensionTest extends TestCase
             'filepath' => __DIR__,
         ];
 
-        $container = new ContainerBuilder();
-
-        $extension = new BizkitVersioningExtension();
-        $extension->load([$config], $container);
+        $container = self::getContainer($bundle = new BizkitVersioningBundle());
+        $container->getExtension('bizkit_versioning')->load([$config], $container);
 
         $container->removeDefinition(YamlFileWriter::class);
 
         $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessage('Unknown configuration value "yaml", there is no service with the tag "bizkit_versioning.writer" and attribute "format" with that value registered.');
 
-        $extension->process($container);
+        $bundle->process($container);
     }
 
     public function testStrategyAliasIsRegistered(): void
@@ -296,11 +387,9 @@ final class BizkitVersioningExtensionTest extends TestCase
             'filepath' => __DIR__,
         ];
 
-        $container = new ContainerBuilder();
-
-        $extension = new BizkitVersioningExtension();
-        $extension->load([$config], $container);
-        $extension->process($container);
+        $container = self::getContainer($bundle = new BizkitVersioningBundle());
+        $container->getExtension('bizkit_versioning')->load([$config], $container);
+        $bundle->process($container);
 
         self::assertTrue($container->hasAlias(StrategyInterface::class));
         self::assertSame(IncrementingStrategy::class, (string) $container->getAlias(StrategyInterface::class));
@@ -313,15 +402,13 @@ final class BizkitVersioningExtensionTest extends TestCase
             'strategy' => 'foo',
         ];
 
-        $container = new ContainerBuilder();
-
-        $extension = new BizkitVersioningExtension();
-        $extension->load([$config], $container);
+        $container = self::getContainer($bundle = new BizkitVersioningBundle());
+        $container->getExtension('bizkit_versioning')->load([$config], $container);
 
         $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessage('Unknown configuration value "foo", there is no service with the tag "bizkit_versioning.strategy" and attribute "alias" with that value registered.');
 
-        $extension->process($container);
+        $bundle->process($container);
     }
 
     public function testVCSHandlerAliasIsRegisteredWhenConfigurationIsNotNull(): void
@@ -330,11 +417,9 @@ final class BizkitVersioningExtensionTest extends TestCase
             'filepath' => __DIR__,
         ];
 
-        $container = new ContainerBuilder();
-
-        $extension = new BizkitVersioningExtension();
-        $extension->load([$config], $container);
-        $extension->process($container);
+        $container = self::getContainer($bundle = new BizkitVersioningBundle());
+        $container->getExtension('bizkit_versioning')->load([$config], $container);
+        $bundle->process($container);
 
         self::assertTrue($container->hasAlias(VCSHandlerInterface::class));
         self::assertSame(GitHandler::class, (string) $container->getAlias(VCSHandlerInterface::class));
@@ -349,11 +434,9 @@ final class BizkitVersioningExtensionTest extends TestCase
             ],
         ];
 
-        $container = new ContainerBuilder();
-
-        $extension = new BizkitVersioningExtension();
-        $extension->load([$config], $container);
-        $extension->process($container);
+        $container = self::getContainer($bundle = new BizkitVersioningBundle());
+        $container->getExtension('bizkit_versioning')->load([$config], $container);
+        $bundle->process($container);
 
         self::assertFalse($container->hasAlias(VCSHandlerInterface::class));
     }
@@ -367,25 +450,20 @@ final class BizkitVersioningExtensionTest extends TestCase
             ],
         ];
 
-        $container = new ContainerBuilder();
-
-        $extension = new BizkitVersioningExtension();
-        $extension->load([$config], $container);
+        $container = self::getContainer($bundle = new BizkitVersioningBundle());
+        $container->getExtension('bizkit_versioning')->load([$config], $container);
 
         $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessage('Unknown configuration value "foo", there is no service with the tag "bizkit_versioning.vcs_handler" and attribute "alias" with that value registered.');
 
-        $extension->process($container);
+        $bundle->process($container);
     }
 
     #[DataProvider('serviceIds')]
     public function testServiceCanBeInstantiated(string $serviceId): void
     {
-        $container = new ContainerBuilder();
-        $container->setParameter('kernel.project_dir', sys_get_temp_dir());
-        $container->registerExtension($versioningExtension = new BizkitVersioningExtension());
-
-        $versioningExtension->load([], $container);
+        $container = self::getContainer();
+        $container->getExtension('bizkit_versioning')->load([], $container);
 
         $container->getDefinition($serviceId)->setPublic(true);
         $container->compile();
@@ -397,5 +475,27 @@ final class BizkitVersioningExtensionTest extends TestCase
     {
         yield [GitHandler::class];
         yield [IncrementCommand::class];
+    }
+
+    private static function getContainer(?BizkitVersioningBundle $bundle = null): ContainerBuilder
+    {
+        $bundle ??= new BizkitVersioningBundle();
+
+        $container = new ContainerBuilder();
+        $container->setParameter('kernel.project_dir', __DIR__);
+        $container->setParameter('kernel.build_dir', __DIR__);
+        $container->setParameter('kernel.environment', 'test');
+
+        $container->registerExtension($bundle->getContainerExtension());
+        $bundle->build($container);
+
+        // On Symfony 8.1+ the kernel registers the bundle as a compiler pass instead of build(),
+        // but since these tests don't use a kernel, it must be done manually, {@see https://github.com/symfony/symfony/pull/62800}
+        // @TODO Make unconditional when Symfony <8.1 support is dropped
+        if (Kernel::VERSION_ID >= 80100) { // @phpstan-ignore greaterOrEqual.alwaysTrue
+            $container->addCompilerPass($bundle, PassConfig::TYPE_BEFORE_OPTIMIZATION, -1000);
+        }
+
+        return $container;
     }
 }
