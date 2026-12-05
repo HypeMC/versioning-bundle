@@ -1,10 +1,10 @@
-/.github export-ignore
-/tests export-ignore
 /.editorconfig export-ignore
 /.gitattributes export-ignore
+/.github export-ignore
 /.gitignore export-ignore
 /.php-cs-fixer.dist.php export-ignore
-/phpstan.dist.neon export-ignore
 /phpstan-autoload.php export-ignore
-/phpunit.xml.dist export-ignore
+/phpstan.dist.neon export-ignore
 /phpunit-deprecation-baseline.json export-ignore
+/phpunit.xml.dist export-ignore
+/tests export-ignore

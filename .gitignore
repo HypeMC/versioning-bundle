@@ -3,12 +3,12 @@ composer.lock
 vendor/
 
 # PHP Coding Standards Fixer
-.php-cs-fixer.php
 .php-cs-fixer.cache
-
-# PHPStan
-phpstan.neon
+.php-cs-fixer.php
 
 # PHPUnit
 .phpunit.result.cache
 phpunit.xml
+
+# PHPStan
+phpstan.neon
