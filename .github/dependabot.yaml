@@ -2,7 +2,7 @@ version: 2
 updates:
     -   package-ecosystem: 'github-actions'
         directory: '/'
-        target-branch: '2.x'
+        target-branch: '3.x'
         schedule:
             interval: 'weekly'
         pull-request-branch-name:
