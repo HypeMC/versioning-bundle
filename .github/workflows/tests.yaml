@@ -56,17 +56,27 @@ jobs:
                     ini-values: zend.exception_ignore_args=false
                     tools: flex
 
+            -   name: Downgrade PHPUnit for PHP 8.1
+                if: matrix.php == '8.1'
+                run: |
+                    composer require --dev --no-update phpunit/phpunit:^10.5
+                    sed -i 's/failOnPhpunitDeprecation="true"//g' phpunit.dist.xml
+                    sed -i 's/failOnPhpunitNotice="true"//g' phpunit.dist.xml
+
+            -   name: Downgrade PHPUnit for PHP 8.2
+                if: matrix.php == '8.2'
+                run: |
+                    composer require --dev --no-update phpunit/phpunit:^11.5
+                    sed -i 's/failOnPhpunitNotice="true"//g' phpunit.dist.xml
+
             -   name: Install Dependencies
                 uses: ramsey/composer-install@v4
                 with:
                     composer-options: '--prefer-dist'
                     dependency-versions: ${{ matrix.dependencies }}
 
-            -   name: Install PHPUnit Dependencies
-                run: vendor/bin/simple-phpunit install
-
             -   name: Run PHPUnit
-                run: vendor/bin/simple-phpunit -v --log-junit=junit.xml --coverage-text --coverage-clover=coverage.xml
+                run: vendor/bin/phpunit --log-junit=junit.xml --coverage-text --coverage-clover=coverage.xml
 
             -   name: Publish Test Report
                 uses: mikepenz/action-junit-report@v6

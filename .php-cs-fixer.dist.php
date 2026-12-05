@@ -12,7 +12,6 @@ return (new PhpCsFixer\Config())
     ->setUsingCache(true)
     ->setRules([
         '@PHP8x1Migration' => true,
-        '@PHPUnit10x0Migration:risky' => true,
         '@Symfony' => true,
         '@Symfony:risky' => true,
         'attribute_empty_parentheses' => true,
